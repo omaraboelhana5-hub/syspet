@@ -24,6 +24,8 @@ const FACES = {
 const BEEP = { happy: 660, tired: 220, hungry: 330, feverish: 880, scared: 990, worried: 440, sleeping: 180, haunted: 520 };
 
 let currentMood = "";
+let manualMood = null;    // demo buttons set this; null = Auto (real metrics)
+let manualUntil = 0;      // manual override expires after 30 s
 let audioCtx = null;
 document.addEventListener("click", () => { // browsers only allow sound after a click
   try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audioCtx = null; }
@@ -98,7 +100,15 @@ async function tick() {
     idle_seconds: num(last, "idle_seconds"),
   };
   const guardAge = guard && guard.epoch ? Math.floor(Date.now() / 1000) - guard.epoch : null;
-  const mood = decideMood(m, guardAge, prediction);
+  const autoMood = decideMood(m, guardAge, prediction);
+  if (manualMood && Date.now() > manualUntil) manualMood = null; // 30 s demo timeout
+  const mood = manualMood || autoMood;
+  document.querySelectorAll("#mood-buttons button").forEach(btn => {
+    btn.classList.toggle("active", (btn.dataset.mood === "auto" && !manualMood) || btn.dataset.mood === mood);
+  });
+  document.getElementById("override-status").textContent = manualMood
+    ? `Manual demo override: ${FACES[mood].label} — auto resumes in ${Math.max(0, Math.ceil((manualUntil - Date.now()) / 1000))} s`
+    : "Auto — mood from real metrics";
 
   document.getElementById("hostname").textContent = last.hostname + " · " + last.iso;
   document.getElementById("face").textContent = FACES[mood].face;
@@ -135,6 +145,16 @@ async function tick() {
 
   drawSpark(rows);
 }
+
+// Demo buttons: force a mood for 30 s, or back to Auto. Real metrics still
+// drive Auto mode (decideMood) — this panel is only for demos/photos.
+document.querySelectorAll("#mood-buttons button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    if (btn.dataset.mood === "auto") { manualMood = null; }
+    else { manualMood = btn.dataset.mood; manualUntil = Date.now() + 30000; }
+    tick();
+  });
+});
 
 tick();
 setInterval(tick, 2000); // live numbers every 2 s

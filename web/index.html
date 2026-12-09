@@ -21,15 +21,31 @@
   <p id="mood-sentence" class="sentence">I feel great!</p>
   <p id="sneeze" class="sneeze"></p>
 
+  <section class="demo">
+    <div id="mood-buttons" class="mood-buttons">
+      <button type="button" data-mood="auto" class="active">Auto</button>
+      <button type="button" data-mood="happy">Happy</button>
+      <button type="button" data-mood="tired">Tired</button>
+      <button type="button" data-mood="hungry">Hungry</button>
+      <button type="button" data-mood="feverish">Feverish</button>
+      <button type="button" data-mood="scared">Scared</button>
+      <button type="button" data-mood="worried">Worried</button>
+      <button type="button" data-mood="sleeping">Sleeping</button>
+      <button type="button" data-mood="haunted">Haunted</button>
+    </div>
+    <p id="override-status" class="override-status">Auto — mood from real metrics</p>
+    <p class="demo-note">Demo buttons only force the face for photos/demo. Auto returns to real metrics (and resumes itself after 30 s).</p>
+  </section>
+
   <section class="metrics">
-    <div>CPU <b id="m-cpu">–</b><div class="bar"><i id="b-cpu"></i></div></div>
-    <div>MEM <b id="m-mem">–</b><div class="bar"><i id="b-mem"></i></div></div>
-    <div>DISK <b id="m-disk">–</b><div class="bar"><i id="b-disk"></i></div></div>
-    <div>LOAD <b id="m-load">–</b></div>
-    <div>TEMP <b id="m-temp">–</b></div>
-    <div>NET ↓ <b id="m-down">–</b> ↑ <b id="m-up">–</b></div>
-    <div>ZOMBIES <b id="m-zombies">–</b></div>
-    <div>IDLE <b id="m-idle">–</b></div>
+    <div class="metric">CPU <b id="m-cpu">–</b><div class="bar"><i id="b-cpu"></i></div></div>
+    <div class="metric">MEM <b id="m-mem">–</b><div class="bar"><i id="b-mem"></i></div></div>
+    <div class="metric">DISK <b id="m-disk">–</b><div class="bar"><i id="b-disk"></i></div></div>
+    <div class="metric">LOAD <b id="m-load">–</b></div>
+    <div class="metric">TEMP <b id="m-temp">–</b></div>
+    <div class="metric">NET ↓ <b id="m-down">–</b> ↑ <b id="m-up">–</b></div>
+    <div class="metric">ZOMBIES <b id="m-zombies">–</b></div>
+    <div class="metric">IDLE <b id="m-idle">–</b></div>
   </section>
 
   <canvas id="spark" width="640" height="120" aria-label="CPU and memory history chart"></canvas>
