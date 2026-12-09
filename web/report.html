@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SysPet — last hour report</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="card">
+  <h1>Last hour report</h1>
+  <p class="sub" id="range">loading…</p>
+  <section class="metrics">
+    <div>CPU avg <b id="s-cpu-avg">–</b> max <b id="s-cpu-max">–</b></div>
+    <div>MEM avg <b id="s-mem-avg">–</b> max <b id="s-mem-max">–</b></div>
+    <div>DISK avg <b id="s-disk-avg">–</b> max <b id="s-disk-max">–</b></div>
+    <div>Samples <b id="s-count">–</b></div>
+  </section>
+  <canvas id="chart" width="640" height="200" aria-label="CPU and memory over the last hour"></canvas>
+  <p class="legend">— CPU &nbsp; — MEM (%). One sample every 5 s, so an hour ≈ 720 rows.</p>
+  <div id="table-wrap"></div>
+  <p class="links"><a href="index.html">← back to the pet</a></p>
+</main>
+<script src="report.js"></script>
+</body>
+</html>

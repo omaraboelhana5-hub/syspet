@@ -1,0 +1,63 @@
+# SysPet — 4 services sharing one volume (petdata):
+#   collector (senses) -> /data/history.csv, alerts.log
+#   brain              -> /data/prediction.json   (reads history.csv only)
+#   guard  (guard dog) -> /data/security.json/log (non-root, read-only)
+#   web    (face)      -> nginx serves the page + the shared files read-only
+# Run from a LINUX shell (Ubuntu VM, Kali, or WSL2 Ubuntu):  docker compose up
+# The /proc, /sys and / mounts below are HOST paths — that is why running
+# from Windows Explorer/C:\ paths does not give real host metrics.
+services:
+  collector:
+    build: ./collector
+    environment:
+      INTERVAL: "5"
+      HOST_PROC: /host/proc
+      HOST_SYS: /host/sys
+      HOST_ROOT: /hostroot
+    volumes:
+      - petdata:/data
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/hostroot:ro
+    read_only: true
+    cap_drop: [ALL]
+    restart: unless-stopped
+
+  brain:
+    build: ./brain
+    volumes:
+      - petdata:/data
+    read_only: true
+    cap_drop: [ALL]
+    restart: unless-stopped
+
+  guard:
+    build: ./guard
+    environment:
+      HOST_ROOT: /hostroot
+      GUARD_INTERVAL: "15"
+    # pid: host + network host = the guard sees the HOST processes/ports it
+    # protects (like node_exporter). Isolation trade-off is documented in
+    # evidence/decisions.md; still non-root, read-only, no capabilities.
+    pid: host
+    network_mode: host
+    user: "65534:65534"
+    volumes:
+      - petdata:/data
+      - /:/hostroot:ro
+      - ./guard/watched-demo.txt:/data/watched-demo.txt:ro
+    read_only: true
+    cap_drop: [ALL]
+    restart: unless-stopped
+
+  web:
+    build: ./web
+    ports:
+      - "8080:80"
+    volumes:
+      - ./web:/usr/share/nginx/html:ro
+      - petdata:/usr/share/nginx/html/data:ro
+    restart: unless-stopped
+
+volumes:
+  petdata:
