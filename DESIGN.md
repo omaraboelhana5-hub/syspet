@@ -33,11 +33,13 @@ scared > feverish > hungry > haunted > tired > worried > sleeping > happy.
 
 ## C. Personality
 
-- Creature: **TODO — replace "Bastet" everywhere** (web title, README, this file)
-  with your own registered name. First-come-first-served with your TA; it must not
-  copy another team or a known cartoon character.
-- Habit: "sneezes when the network is busy" → TODO keep or change, then implement
-  the small line in `web/app.js` (e.g. show "achoo!" when net_down is high).
+- Creature: **Bomboclat, a teddy bear** (round ears, muzzle `\_o_/`, see the
+  faces in `web/app.js`). TODO team: confirm the name + sketch is registered
+  with your TA (first-come-first-served); it must not copy another team or a
+  known cartoon character. Every member re-draws/claims at least one face.
+- Habit: "sneezes when the network is busy" — implemented in `web/app.js`:
+  shows "achoo! So much data dust in the network!" when download ≥ 1000 KB/s
+  (`SNEEZE_KBPS`). TODO team: keep, or change the habit + that one line.
 - Voice: each mood has its own sentence in `web/app.js` (`FACES`).
 
 ## D. Extra metric

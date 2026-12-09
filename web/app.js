@@ -9,15 +9,17 @@
 const SLEEP_AFTER_SEC = 120;
 const SNEEZE_KBPS = 1000; // bonus habit: sneeze when download is busy
 
+// Bomboclat the teddy bear: round ears (o)(o), muzzle \_o_/.
+// TODO team: each member re-draws/claims their faces (see README) in your own style.
 const FACES = {
-  happy:     { label: "Happy",     face: " /\\\\  /\\\\\n(=^_^=)\n  \\\\___/", sentence: "I feel great! Everything is balanced." },
-  tired:     { label: "Tired",     face: " \\\\    /\n(=-_-=)~\n  -----", sentence: "so... much... running... my paws are tired." },
-  hungry:    { label: "Hungry",    face: " /\\\\  /\\\\\n(>o<)\n  \\\\___/", sentence: "My disk bowl is almost empty. Feed me space!" },
-  feverish:  { label: "Feverish",  face: " ~ /\\\\  /\\\\ ~\n(=O_O=)!\n  \\\\___/", sentence: "I am burning up! Too hot, too hot!" },
-  scared:    { label: "Scared",    face: "/// \\\\  /\\\\ ///\n(=0_0=)?\n  \\\\___/", sentence: "Something strange happened. I am scared!" },
-  worried:   { label: "Worried",   face: " /\\\\  /\n(=u_u)\n  \\___/", sentence: "I feel trouble coming... the brain is worried." },
-  sleeping:  { label: "Sleeping",  face: " /\\\\  /\\\\   zZ\n(=-_-=)\n  \\\\___/", sentence: "Zzz... the machine is quiet, I sleep." },
-  haunted:   { label: "Haunted",   face: " . /\\\\  /\\\\ .\n(=x_x=)\n  \\\\___/", sentence: "Ghost processes! Zombies are following me!" },
+  happy:     { label: "Happy",     face: " (o)   (o)\n(=^_^=)\n  \\_o_/", sentence: "I feel great! Everything is balanced." },
+  tired:     { label: "Tired",     face: " \\     /\n(=-_-=)~\n  -----", sentence: "so... much... running... my little paws are tired." },
+  hungry:    { label: "Hungry",    face: " (o)   (o)\n(>o<)\n  \\_o_/", sentence: "My honey jar is almost empty... I mean my disk! Feed me space!" },
+  feverish:  { label: "Feverish",  face: " ~ (o) (o) ~\n(=O_O=)!\n  \\_o_/", sentence: "I am burning up! Too hot, too hot!" },
+  scared:    { label: "Scared",    face: "/// (o) (o) ///\n(=0_0=)?\n  \\_o_/", sentence: "Something strange happened. I am scared!" },
+  worried:   { label: "Worried",   face: " (o)  /\n(=u_u)\n  \\_o/", sentence: "I feel trouble coming... the brain is worried." },
+  sleeping:  { label: "Sleeping",  face: " (o)   (o)  zZ\n(=-_-=)\n  \\_o_/", sentence: "Zzz... the machine is quiet, Bomboclat sleeps." },
+  haunted:   { label: "Haunted",   face: " . (o)   (o) .\n(=x_x=)\n  \\_o_/", sentence: "Ghost processes! Zombies are following me!" },
 };
 const BEEP = { happy: 660, tired: 220, hungry: 330, feverish: 880, scared: 990, worried: 440, sleeping: 180, haunted: 520 };
 
@@ -118,10 +120,10 @@ async function tick() {
   document.getElementById("b-disk").style.width = m.disk_percent + "%";
 
   document.getElementById("sneeze").textContent =
-    num(last, "net_down_kbps") >= SNEEZE_KBPS ? "achoo! The network is busy!" : "";
+    num(last, "net_down_kbps") >= SNEEZE_KBPS ? "achoo! So much data dust in the network!" : "";
 
   const hour = new Date().getHours();
-  set("time-line", hour < 5 || hour >= 23 ? "It is night — Bastet is an Egyptian cat, awake but sleepy."
+  set("time-line", hour < 5 || hour >= 23 ? "It is night — Bomboclat curls up for a nap."
     : hour < 12 ? "Good morning!" : hour < 18 ? "A normal day on this machine." : "Good evening!");
 
   set("prediction", prediction ? `${prediction.mood_hint.toUpperCase()} — ${prediction.reason}` : "waiting for the brain…");

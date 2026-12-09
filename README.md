@@ -5,9 +5,9 @@ into a creature that lives on a web page: happy when healthy, tired under CPU
 load, hungry when the disk fills, feverish when hot, scared on security
 events, worried when the brain predicts trouble, asleep when idle.
 
-Creature: **TODO — BASTET IS A PLACEHOLDER.** Register your own unique
-creature name + sketch with your TA in Stage 1 (first come, first served),
-then replace the name in `web/index.html`, `web/app.js` faces, and DESIGN.md.
+Creature: **Bomboclat, a teddy bear.** TODO team: confirm the name + sketch
+is registered with your TA in Stage 1 (first come, first served — if another
+team took it, you must change it). Teddy faces live in `web/app.js` (`FACES`).
 
 ## Team (3 members) — fill in!
 
