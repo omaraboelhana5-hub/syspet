@@ -9,6 +9,9 @@
 services:
   collector:
     build: ./collector
+    # Non-root (matches /data ownership in the image). With cap_drop: [ALL]
+    # root would lose CAP_DAC_OVERRIDE and could not write the volume.
+    user: "65534:65534"
     environment:
       INTERVAL: "5"
       HOST_PROC: /host/proc
@@ -25,6 +28,7 @@ services:
 
   brain:
     build: ./brain
+    user: "65534:65534"
     volumes:
       - petdata:/data
     read_only: true
