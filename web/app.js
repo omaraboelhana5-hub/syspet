@@ -151,7 +151,19 @@ async function tick() {
 document.querySelectorAll("#mood-buttons button").forEach(btn => {
   btn.addEventListener("click", () => {
     if (btn.dataset.mood === "auto") { manualMood = null; }
-    else { manualMood = btn.dataset.mood; manualUntil = Date.now() + 30000; }
+    else {
+      manualMood = btn.dataset.mood; manualUntil = Date.now() + 30000;
+      // render instantly; tick() below refreshes numbers and confirms it
+      const f = FACES[manualMood];
+      const faceEl = document.getElementById("face");
+      faceEl.textContent = f.face; faceEl.className = "face mood-" + manualMood;
+      const badge = document.getElementById("mood-badge");
+      badge.textContent = f.label; badge.className = "badge mood-" + manualMood;
+      document.getElementById("mood-sentence").textContent = f.sentence;
+      document.getElementById("override-status").textContent =
+        `Manual demo override: ${f.label} — auto resumes in 30 s`;
+      currentMood = manualMood; beep(manualMood);
+    }
     tick();
   });
 });
