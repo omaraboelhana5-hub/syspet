@@ -164,6 +164,9 @@ document.querySelectorAll("#mood-buttons button").forEach(btn => {
         `Manual demo override: ${f.label} — auto resumes in 30 s`;
       currentMood = manualMood; beep(manualMood);
     }
+    const activeMood = manualMood || "auto";
+    document.querySelectorAll("#mood-buttons button").forEach(b =>
+      b.classList.toggle("active", b.dataset.mood === activeMood));
     tick();
   });
 });
