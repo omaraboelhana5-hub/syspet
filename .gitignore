@@ -4,6 +4,8 @@
 alerts.log
 security.log
 prediction.json
+security.json
+web/data/
 .guard_state
 .guard_ports
 guard_hashes.txt
