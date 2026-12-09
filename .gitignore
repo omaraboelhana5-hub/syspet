@@ -1,0 +1,12 @@
+# runtime data lives in the Docker volume, never commit it
+*.csv
+!evidence/sample-history.csv
+alerts.log
+security.log
+prediction.json
+.guard_state
+.guard_ports
+guard_hashes.txt
+big.tmp
+*.tmp
+.env
