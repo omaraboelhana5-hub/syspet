@@ -5,7 +5,8 @@ alerts.log
 security.log
 prediction.json
 security.json
-web/data/
+web/data/*
+!web/data/.gitkeep
 .guard_state
 .guard_ports
 guard_hashes.txt

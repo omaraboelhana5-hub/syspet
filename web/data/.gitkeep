@@ -1,0 +1,4 @@
+# This empty data/ directory must exist in the repo:
+# docker-compose mounts the petdata volume at web/data. If the folder is
+# missing, Docker cannot create the nested mountpoint inside the
+# read-only ./web bind mount and the web container fails to start.
