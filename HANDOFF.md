@@ -67,8 +67,11 @@ tests pass; page + buttons tested live in browser.
 - Register Bomboclat with TA; faces claimed per member
 - Stress diary: 3 experiments × every member, screenshots w/ `whoami && hostname`
 - 3 real bug stories + decisions.md in own words (`evidence/`)
-- GitHub repo + PRs per branch (`senses`,`face`,`brain`,`guard-dog`), ≥15
-  commits over ≥3 weeks. Local merges done; GitHub push/PRs NOT done yet.
+- GitHub repo **created 2026-12-21**: private `moustafasasa/syspet`
+  (https://github.com/moustafasasa/syspet), all 5 branches pushed
+  (`main,senses,face,brain,guard-dog`), `origin` set. Still TODO: real
+  per-feature PRs over ≥3 weeks (brief needs ≥15 commits) — invite
+  teammates as collaborators, they clone + work on their own branch.
 - Rewrite `AI_LOG.md` in own words (AI use is logged, must be honest)
 
 ## Gotchas
