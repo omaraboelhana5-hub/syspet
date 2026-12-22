@@ -1,5 +1,0 @@
-timestamp,cpu_percent,ram_percent,disk_percent,load_1m,open_connections,temp_c,users
-2026-12-20T23:06:58,1.1,17.0,1,0.00,0,NA,1
-2026-12-20T23:07:04,1.1,16.9,1,0.00,0,NA,1
-2026-12-20T23:07:09,100.0,17.1,1,0.00,0,NA,1
-2026-12-20T23:07:15,1.2,17.0,1,0.00,0,NA,1
