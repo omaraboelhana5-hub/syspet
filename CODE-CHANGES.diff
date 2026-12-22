@@ -1,0 +1,1101 @@
+# booom - all code changes
+# Lines starting with - were removed, lines starting with + were added.
+
+################################################################################
+# PART 1 - changes made while building booom
+#   collector/, brain/, guard/  compared with GitHub (omaraboelhana5-hub/syspet)
+#   web/, widget/               compared with your local main (where they were copied from)
+################################################################################
+
+--- github:collector/collect.sh
++++ booom:collector/collect.sh
+@@ -2,7 +2,8 @@
+ set -euo pipefail
+ 
+ TIMESTAMP=$(date +"%Y-%m-%dT%H:%M:%S")
+-CPU=$(top -bn1 | awk '/Cpu\(s\)/ {printf "%.1f", 100 - $8}')
++# booom fix: split on commas so "ni,100.0 id" (no space when fully idle) still finds the idle value
++CPU=$(top -bn1 | awk -F',' '/Cpu\(s\)/ {for (i=1;i<=NF;i++) if ($i ~ / id/) {v=$i; gsub(/[^0-9.]/,"",v); printf "%.1f", 100 - v}}')
+ RAM=$(free | awk '/Mem:/ {printf "%.1f", ($3/$2)*100}')
+ DISK=$(df -P / | awk 'NR==2 {gsub("%",""); print $5}')
+ LOAD1=$(awk '{print $1}' /proc/loadavg)
+
+# brain/: no changes (predict.sh, run_brain.sh identical to GitHub branch brain)
+# guard/: no changes (guard.sh and baselines identical to GitHub branch guard-dog)
+
+--- local-main:web/app.js
++++ booom:web/app.js
+@@ -21,22 +21,10 @@
+   sleeping:  { label: "Sleeping",  face: " (o)   (o)  zZ\n(=-_-=)\n  \\_o_/", sentence: "Zzz... the machine is quiet, Bomboclat sleeps." },
+   haunted:   { label: "Haunted",   face: " . (o)   (o) .\n(=x_x=)\n  \\_o_/", sentence: "Ghost processes! Zombies are following me!" },
+ };
+-const BEEP = { happy: 660, tired: 220, hungry: 330, feverish: 880, scared: 990, worried: 440, sleeping: 180, haunted: 520 };
+ 
+ let currentMood = "";
+ let manualMood = null;    // demo buttons set this; null = Auto (real metrics)
+ let manualUntil = 0;      // manual override expires after 30 s
+-let audioCtx = null;
+-document.addEventListener("click", () => { // browsers only allow sound after a click
+-  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audioCtx = null; }
+-});
+-function beep(mood) {
+-  if (!audioCtx || !BEEP[mood]) return;
+-  const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+-  osc.frequency.value = BEEP[mood]; gain.gain.value = 0.05;
+-  osc.connect(gain); gain.connect(audioCtx.destination);
+-  osc.start(); osc.stop(audioCtx.currentTime + 0.15);
+-}
+ 
+ // Parse our CSV (collector/collect.sh) into row objects keyed by the header.
+ function parseCsv(text) {
+@@ -46,9 +34,32 @@
+   return lines.slice(1).map(line => {
+     const parts = line.split(","), row = {};
+     head.forEach((h, i) => { row[h] = parts[i]; });
+-    return row;
++    return normalizeRow(row);
+   });
+ }
++// booom: the senses collector (GitHub) writes
++//   timestamp(ISO),cpu_percent,ram_percent,disk_percent,load_1m,open_connections,temp_c,users
++// Map its names onto the ones the face uses; old 13-column rows pass through unchanged.
++function normalizeRow(r) {
++  if (r.mem_percent === undefined && r.ram_percent !== undefined) r.mem_percent = r.ram_percent;
++  if (r.load1 === undefined && r.load_1m !== undefined) r.load1 = r.load_1m;
++  if (r.temp_c === undefined || r.temp_c === "NA" || r.temp_c === "") r.temp_c = "-1"; // -1 = no sensor
++  if (r.timestamp && r.timestamp.includes("T")) {
++    r.iso = r.iso || r.timestamp.replace("T", " ");
++    r.timestamp = String(Math.floor(Date.parse(r.timestamp) / 1000));
++  }
++  if (!r.hostname) r.hostname = "this machine";
++  return r;
++}
++
++// Seconds the machine has been quiet (cpu < 5% and load < 0.5), from the trailing rows.
++// The old collector wrote idle_seconds itself; the senses CSV does not.
++function idleSeconds(rows) {
++  let n = 0;
++  for (let i = rows.length - 1; i >= 0 && num(rows[i], "cpu_percent") < 5 && num(rows[i], "load1") < 0.5; i--) n++;
++  if (n === 0) return 0;
++  return num(rows[rows.length - 1], "timestamp") - num(rows[rows.length - n], "timestamp") + 5;
++}
+ const num = (row, key) => parseFloat(row[key] || "0") || 0;
+ 
+ // THE mood rules. Priority top-down when several fire at once.
+@@ -58,7 +69,7 @@
+   if (m.disk_percent >= 85) return "hungry";
+   if (m.zombies >= 5) return "haunted";                                          // extra metric (bonus mood)
+   if (m.cpu_percent >= 70 || m.load1 > (m.ncpu || 4)) return "tired";
+-  if (prediction && prediction.mood_hint === "worried") return "worried";        // brain prediction
++  if (prediction && (prediction.mood || prediction.mood_hint) === "worried") return "worried";        // brain prediction
+   if ((m.idle_seconds || 0) >= SLEEP_AFTER_SEC) return "sleeping";
+   return "happy";
+ }
+@@ -78,6 +89,12 @@
+   draw("cpu_percent", "#0b6e5d"); draw("mem_percent", "#e07a1f");
+ }
+ 
++// booom sync: tell the server which mood the page shows, so the desktop
++// widget shows the same one (including demo-button moods).
++function publishMood(mood) {
++  fetch("mood", { method: "POST", body: mood }).catch(() => { /* server down: ignore */ });
++}
++
+ async function fetchText(url) {
+   const r = await fetch(url, { cache: "no-store" });
+   if (!r.ok) throw new Error(url + " " + r.status);
+@@ -96,8 +113,9 @@
+   const m = {
+     cpu_percent: num(last, "cpu_percent"), mem_percent: num(last, "mem_percent"),
+     disk_percent: num(last, "disk_percent"), temp_c: num(last, "temp_c"),
+-    load1: num(last, "load1"), zombies: num(last, "zombies"), ncpu: num(last, "ncpu"),
+-    idle_seconds: num(last, "idle_seconds"),
++    load1: num(last, "load1"), zombies: num(last, "zombies"),
++    ncpu: num(last, "ncpu") || navigator.hardwareConcurrency || 4,
++    idle_seconds: last.idle_seconds !== undefined ? num(last, "idle_seconds") : idleSeconds(rows),
+   };
+   const guardAge = guard && guard.epoch ? Math.floor(Date.now() / 1000) - guard.epoch : null;
+   const autoMood = decideMood(m, guardAge, prediction);
+@@ -117,15 +135,17 @@
+   const badge = document.getElementById("mood-badge");
+   badge.textContent = FACES[mood].label; badge.className = "badge mood-" + mood;
+   document.getElementById("mood-sentence").textContent = FACES[mood].sentence;
+-  if (mood !== currentMood) { beep(mood); currentMood = mood; }
++  if (mood !== currentMood) { currentMood = mood; }
++  publishMood(mood);
+ 
+   const set = (id, v) => { document.getElementById(id).textContent = v; };
+   set("m-cpu", m.cpu_percent.toFixed(0) + "%"); set("m-mem", m.mem_percent.toFixed(0) + "%");
+   set("m-disk", m.disk_percent.toFixed(0) + "%"); set("m-load", m.load1.toFixed(2));
+   set("m-temp", m.temp_c < 0 ? "no sensor" : m.temp_c.toFixed(0) + "°C");
+-  set("m-down", num(last, "net_down_kbps").toFixed(0) + " KB/s");
+-  set("m-up", num(last, "net_up_kbps").toFixed(0) + " KB/s");
+-  set("m-zombies", String(m.zombies)); set("m-idle", m.idle_seconds.toFixed(0) + " s");
++  const has = key => last[key] !== undefined; // senses CSV has no network/zombie columns
++  set("m-down", has("net_down_kbps") ? num(last, "net_down_kbps").toFixed(0) + " KB/s" : "n/a");
++  set("m-up", has("net_up_kbps") ? num(last, "net_up_kbps").toFixed(0) + " KB/s" : "n/a");
++  set("m-zombies", has("zombies") ? String(m.zombies) : "n/a"); set("m-idle", m.idle_seconds.toFixed(0) + " s");
+   document.getElementById("b-cpu").style.width = m.cpu_percent + "%";
+   document.getElementById("b-mem").style.width = m.mem_percent + "%";
+   document.getElementById("b-disk").style.width = m.disk_percent + "%";
+@@ -137,7 +157,8 @@
+   set("time-line", hour < 5 || hour >= 23 ? "It is night — Bomboclat curls up for a nap."
+     : hour < 12 ? "Good morning!" : hour < 18 ? "A normal day on this machine." : "Good evening!");
+ 
+-  set("prediction", prediction ? `${prediction.mood_hint.toUpperCase()} — ${prediction.reason}` : "waiting for the brain…");
++  const hint = prediction && (prediction.mood || prediction.mood_hint); // brain (GitHub) writes "mood"
++  set("prediction", hint ? `${hint.toUpperCase()} — ${prediction.reason}` : "waiting for the brain…");
+   const lastAlerts = alerts.trim().split("\n").filter(Boolean).slice(-5).reverse();
+   document.getElementById("alerts").innerHTML = lastAlerts.length
+     ? lastAlerts.map(a => "<li>" + a.replace(/</g, "&lt;") + "</li>").join("") : "<li>none yet</li>";
+@@ -163,7 +184,7 @@
+       document.getElementById("mood-sentence").textContent = f.sentence;
+       document.getElementById("override-status").textContent =
+         `Manual demo override: ${f.label} — auto resumes in 30 s`;
+-      currentMood = manualMood; beep(manualMood);
++      currentMood = manualMood; publishMood(manualMood);
+     }
+     const activeMood = manualMood || "auto";
+     document.querySelectorAll("#mood-buttons button").forEach(b =>
+
+--- local-main:web/report.js
++++ booom:web/report.js
+@@ -1,6 +1,21 @@
+ "use strict";
+ /* Hourly report: same history.csv as app.js, last 3600 s (fallback: last 720 rows).
+    Summary stats + plain-canvas chart + 1-minute sample table. No libraries. */
++// booom: the senses collector (GitHub) writes
++//   timestamp(ISO),cpu_percent,ram_percent,disk_percent,load_1m,open_connections,temp_c,users
++// Map its names onto the ones the face uses; old 13-column rows pass through unchanged.
++function normalizeRow(r) {
++  if (r.mem_percent === undefined && r.ram_percent !== undefined) r.mem_percent = r.ram_percent;
++  if (r.load1 === undefined && r.load_1m !== undefined) r.load1 = r.load_1m;
++  if (r.temp_c === undefined || r.temp_c === "NA" || r.temp_c === "") r.temp_c = "-1"; // -1 = no sensor
++  if (r.timestamp && r.timestamp.includes("T")) {
++    r.iso = r.iso || r.timestamp.replace("T", " ");
++    r.timestamp = String(Math.floor(Date.parse(r.timestamp) / 1000));
++  }
++  if (!r.hostname) r.hostname = "this machine";
++  return r;
++}
++
+ async function load() {
+   const text = await (await fetch("data/history.csv", { cache: "no-store" })).text();
+   const lines = text.trim().split("\n").filter(Boolean);
+@@ -8,7 +23,7 @@
+   const rows = lines.slice(1).map(line => {
+     const p = line.split(","), r = {};
+     head.forEach((h, i) => { r[h] = p[i]; });
+-    return r;
++    return normalizeRow(r);
+   });
+   const num = (r, k) => parseFloat(r[k] || "0") || 0;
+   const now = Date.now() / 1000;
+
+--- local-main:web/server.py
++++ booom:web/server.py
+@@ -7,18 +7,63 @@
+ """
+ import http.server
+ import os
++import json
+ import socketserver
++import time
+ 
+ WEB_DIR = os.path.dirname(os.path.abspath(__file__))
+ DATA_DIR = os.environ.get("DATA_DIR", os.path.join(os.path.dirname(WEB_DIR), "data"))
+ PORT = int(os.environ.get("PORT", "8080"))
++MOODS = ("happy", "tired", "hungry", "feverish", "scared", "worried", "sleeping", "haunted")
++MOOD_FRESH_SEC = 10  # widget follows the page only while the page is open
+ 
+ 
+ class Handler(http.server.SimpleHTTPRequestHandler):
+     def __init__(self, *args, **kwargs):
+         super().__init__(*args, directory=WEB_DIR, **kwargs)
+ 
++    def end_headers(self):
++        # page files are never cached, so an edited app.js is picked up on reload
++        if not self.path.startswith("/data/"):
++            self.send_header("Cache-Control", "no-store")
++        super().end_headers()
++
++    def do_POST(self):
++        # booom sync: the page POSTs the mood it is showing (auto or demo button)
++        # every 2 s; the desktop widget reads it back from /data/mood.json.
++        if self.path.split("?")[0] != "/mood":
++            self.send_error(404)
++            return
++        length = min(int(self.headers.get("Content-Length", "0") or 0), 64)
++        mood = self.rfile.read(length).decode("utf-8", "replace").strip()
++        if mood not in MOODS:
++            self.send_error(400)
++            return
++        tmp = os.path.join(DATA_DIR, ".mood.tmp")
++        with open(tmp, "w") as fh:
++            json.dump({"mood": mood, "epoch": int(time.time())}, fh, separators=(",", ":"))
++        os.replace(tmp, os.path.join(DATA_DIR, "mood.json"))
++        self.send_response(204)
++        self.end_headers()
++
+     def do_GET(self):
++        if self.path.split("?")[0] == "/data/mood.json":
++            # fresh = the page posted in the last MOOD_FRESH_SEC seconds
++            body = b'{"mood":"none","epoch":0}'
++            try:
++                path = os.path.join(DATA_DIR, "mood.json")
++                if time.time() - os.path.getmtime(path) <= MOOD_FRESH_SEC:
++                    with open(path, "rb") as fh:
++                        body = fh.read()
++            except OSError:
++                pass
++            self.send_response(200)
++            self.send_header("Content-Type", "application/json")
++            self.send_header("Cache-Control", "no-store")
++            self.send_header("Content-Length", str(len(body)))
++            self.end_headers()
++            self.wfile.write(body)
++            return
+         if self.path.startswith("/data/"):
+             name = os.path.basename(self.path.split("?")[0])
+             # only the shared files the page is allowed to read
+
+--- local-main:widget/Bomboclat/Bomboclat.ini
++++ booom:widget/Bomboclat/Bomboclat.ini
+@@ -2,7 +2,7 @@
+ Name=Bomboclat
+ Author=SysPet Team
+ Information=Desktop widget for SysPet. Animated Bomboclat the teddy bear (per-mood frame PNGs) with live CPU/MEM/DISK and typed mood from the native server at http://localhost:8080/data/state.json. Transparent background - no panel.
+-Version=3.3
++Version=3.4-sync
+ 
+ [Rainmeter]
+ Update=250
+@@ -10,6 +10,7 @@
+ [Variables]
+ FontFace=Consolas
+ MoodOverride=0
++SyncMood=0
+ SecAgeReset=1
+ GuardAge=9999
+ 
+@@ -64,13 +65,44 @@
+ Measure=WebParser
+ URL=http://localhost:8080/data/prediction.json
+ UpdateRate=1
+-RegExp="mood_hint":"([a-z]+)"
++RegExp="mood(?:_hint)?":"([a-z]+)"
+ StringIndex=1
+ ; Calc can't compare strings: Worried (6) is imposed here by string match.
+ IfMatchMode=1
+ IfMatch=^worried$
+-IfMatchedAction=[!SetVariable MoodOverride 6]
+-IfNotMatchedAction=[!SetVariable MoodOverride 0]
++IfMatchAction=[!SetVariable MoodOverride 6]
++IfNotMatchAction=[!SetVariable MoodOverride 0]
++
++
++; booom sync: the web page POSTs the mood it shows; the server returns it here,
++; or "none" when the page has been closed > 10 s (then the rules below decide).
++; 1 happy 2 tired 3 hungry 4 feverish 5 haunted 6 worried 7 sleeping 8 scared
++[MeasureSync]
++Measure=WebParser
++URL=http://localhost:8080/data/mood.json
++UpdateRate=1
++RegExp="mood":"([a-z]+)"
++StringIndex=1
++IfMatchMode=1
++IfMatch=^happy$
++IfMatchAction=[!SetVariable SyncMood 1]
++IfMatch2=^tired$
++IfMatchAction2=[!SetVariable SyncMood 2]
++IfMatch3=^hungry$
++IfMatchAction3=[!SetVariable SyncMood 3]
++IfMatch4=^feverish$
++IfMatchAction4=[!SetVariable SyncMood 4]
++IfMatch5=^haunted$
++IfMatchAction5=[!SetVariable SyncMood 5]
++IfMatch6=^worried$
++IfMatchAction6=[!SetVariable SyncMood 6]
++IfMatch7=^sleeping$
++IfMatchAction7=[!SetVariable SyncMood 7]
++IfMatch8=^scared$
++IfMatchAction8=[!SetVariable SyncMood 8]
++IfMatch9=^none$
++IfMatchAction9=[!SetVariable SyncMood 0]
++OnConnectErrorAction=[!SetVariable SyncMood 0]
+ 
+ ; Guard freshness without timestamps: the guard rewrites security.json on
+ ; every event with a fresh iso. We compare the CURRENT time string
+@@ -117,7 +149,7 @@
+ ; Variables in formulas need #Name# (bare names = measures only).
+ [MeasureMood]
+ Measure=Calc
+-Formula=(MeasureGuardAge >= 0 && MeasureGuardAge < 60) ? 8 : ((MeasureTemp >= 75 || (MeasureTemp < 0 && MeasureCPU >= 90)) ? 4 : (MeasureDISK >= 85 ? 3 : (MeasureZombies >= 5 ? 5 : (MeasureCPU >= 70 ? 2 : (#MoodOverride# = 6 ? 6 : (MeasureIdle >= 120 ? 7 : 1))))))
++Formula=(#SyncMood# > 0) ? #SyncMood# : ((MeasureGuardAge >= 0 && MeasureGuardAge < 60) ? 8 : ((MeasureTemp >= 75 || (MeasureTemp < 0 && MeasureCPU >= 90)) ? 4 : (MeasureDISK >= 85 ? 3 : (MeasureZombies >= 5 ? 5 : (MeasureCPU >= 70 ? 2 : (#MoodOverride# = 6 ? 6 : (MeasureIdle >= 120 ? 7 : 1)))))))
+ DynamicVariables=1
+ IfConditionMode=1
+ IfCondition=MeasureMood = 1
+
+# NEW FILE: run.sh
+--- /dev/null
++++ booom:run.sh
+@@ -0,0 +1,111 @@
++#!/usr/bin/env bash
++# booom runner: starts the four SysPet parts together, all sharing ./data
++#   collector : senses (GitHub)    collector/collect.sh every 5 s -> data/history.csv
++#   brain     : brain (GitHub)     brain/run_brain.sh every 30 s  -> data/prediction.json
++#   guard     : guard-dog (GitHub) guard/guard.sh every 15 s      -> data/alerts.log + data/security.json
++#   widget    : data/state.json (latest sample) for the Rainmeter widget in widget/
++#   web       : web/server.py                                     -> http://localhost:8080
++# Usage (in the Ubuntu/WSL terminal, from this folder):
++#   ./run.sh          start all four
++#   ./run.sh stop     stop all four
++#   ./run.sh status   show what is running
++
++set -u
++ROOT="$(cd "$(dirname "$0")" && pwd)"
++export DATA_DIR="${DATA_DIR:-$ROOT/data}"
++INTERVAL="${INTERVAL:-5}"          # seconds between collector samples
++GUARD_EVERY="${GUARD_EVERY:-15}"   # seconds between guard runs
++mkdir -p "$DATA_DIR"
++cd "$ROOT"
++
++# ---------- collector loop: senses collect.sh prints one CSV line per call ----------
++collector_loop() {
++  local hist="$DATA_DIR/history.csv" line
++  local header="timestamp,cpu_percent,ram_percent,disk_percent,load_1m,open_connections,temp_c,users"
++  [ -s "$hist" ] || echo "$header" > "$hist"
++  local idle=0
++  while true; do
++    if line="$(bash collector/collect.sh 2>>"$DATA_DIR/collector.err")" && [ -n "$line" ]; then
++      echo "$line" >> "$hist"
++      echo "$line"
++      # idle tracker for the Sleeping mood: cpu < 5% and load < 0.5, resets when busy
++      if echo "$line" | awk -F, '{exit !($2+0 < 5 && $5+0 < 0.5)}'; then idle=$((idle + INTERVAL)); else idle=0; fi
++      # latest sample as data/state.json for the Rainmeter desktop widget
++      # (same field order its RegExp expects; senses has no zombies/network -> 0)
++      echo "$line" | awk -F, -v idle="$idle" -v host="$(hostname)" -v ncpu="$(nproc)" -v epoch="$(date +%s)" '{
++        t = ($7 == "NA" || $7 == "") ? -1 : int($7); iso = $1; sub(/T/, " ", iso)
++        printf "{\"epoch\":%s,\"iso\":\"%s\",\"hostname\":\"%s\",\"cpu_percent\":%s,\"load1\":%s,\"mem_percent\":%s,\"disk_percent\":%s,\"temp_c\":%d,\"net_down_kbps\":0,\"net_up_kbps\":0,\"zombies\":0,\"ncpu\":%s,\"idle_seconds\":%d}\n", epoch, iso, host, $2, $5, $3, $4, t, ncpu, idle
++      }' > "$DATA_DIR/.state.tmp" && mv "$DATA_DIR/.state.tmp" "$DATA_DIR/state.json"
++      # threshold alerts (same limits as web/app.js): cpu >= 70, disk >= 85, ram >= 90
++      echo "$line" | awk -F, -v now="$(date '+%Y-%m-%d %H:%M:%S')" '
++        $2+0 >= 70 {print now " TIRED cpu_percent=" $2 " load_1m=" $5}
++        $4+0 >= 85 {print now " HUNGRY disk_percent=" $4}
++        $3+0 >= 90 {print now " MEM ram_percent=" $3}' >> "$DATA_DIR/alerts.log"
++    fi
++    sleep "$INTERVAL"
++  done
++}
++
++# ---------- guard loop: guard-dog guard.sh runs once per call ----------
++# Its own baselines/logs go to data/ (the files committed in guard/ were made on
++# a teammate's machine). A NEW event = this run's warnings differ from the last
++# run's, so a warning that stays the same does not keep the pet scared forever.
++guard_loop() {
++  export GUARD_ALERTS_LOG="$DATA_DIR/guard_alerts.log"
++  export GUARD_HISTORY_FILE="$DATA_DIR/guard_history.csv"
++  export GUARD_BASELINE_FILE="$DATA_DIR/guard_baseline.sha256"
++  export GUARD_PORTS_BASELINE="$DATA_DIR/guard_ports.baseline"
++  local sec="$DATA_DIR/security.json" out sig last="" reason now
++  [ -f "$sec" ] || printf '{"epoch":0,"iso":"","reason":"no guard event yet"}\n' > "$sec"
++  while true; do
++    out="$(bash guard/guard.sh 2>/dev/null | grep '\] \[WARN\] ' | grep -v 'NO_FILES')"
++    sig="$(printf '%s\n' "$out" | sed 's/^\[[^]]*\] //')"   # drop the timestamp
++    if [ -n "$sig" ] && [ "$sig" != "$last" ]; then
++      reason="$(printf '%s\n' "$sig" | head -n 1 | sed 's/^\[WARN\] //; s/["\\]/ /g')"
++      now="$(date '+%Y-%m-%d %H:%M:%S')"
++      printf '{"epoch":%s,"iso":"%s","reason":"%s"}\n' "$(date +%s)" "$now" "$reason" > "$sec.tmp"
++      mv "$sec.tmp" "$sec"
++      printf '%s SCARED GUARD %s\n' "$now" "$reason" >> "$DATA_DIR/alerts.log"
++      echo "GUARD EVENT: $reason"
++    fi
++    last="$sig"
++    sleep "$GUARD_EVERY"
++  done
++}
++
++start_one() { # name logfile command...
++  local name="$1" log="$2"; shift 2
++  if [ -f "$DATA_DIR/.pid-$name" ] && kill -0 "$(cat "$DATA_DIR/.pid-$name")" 2>/dev/null; then
++    echo "$name already running"
++  else
++    nohup "$@" > "$DATA_DIR/$log" 2>&1 &
++    printf '%s' "$!" > "$DATA_DIR/.pid-$name"
++    echo "$name started (log: data/$log)"
++  fi
++}
++
++case "${1:-up}" in
++  up)
++    start_one web       web.log       python3 "$ROOT/web/server.py"
++    sleep 1   # web first, so its port is in the guard's first port baseline
++    start_one collector collector.log bash "$0" _collector
++    start_one brain     brain.log     env INTERVAL=30 bash "$ROOT/brain/run_brain.sh" "$DATA_DIR/history.csv" "$DATA_DIR/prediction.json"
++    start_one guard     guard.log     bash "$0" _guard
++    echo "Open http://localhost:8080   (report: /report.html, logs: tail -f data/*.log)"
++    ;;
++  stop)
++    for n in web collector brain guard; do
++      f="$DATA_DIR/.pid-$n"
++      [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null && echo "$n stopped"; rm -f "$f"
++    done
++    ;;
++  status)
++    for n in web collector brain guard; do
++      f="$DATA_DIR/.pid-$n"
++      if [ -f "$f" ] && kill -0 "$(cat "$f")" 2>/dev/null; then echo "$n RUNNING"; else echo "$n stopped"; fi
++    done
++    ;;
++  _collector) collector_loop ;;
++  _guard)     guard_loop ;;
++  *) echo "usage: $0 [up|stop|status]"; exit 1 ;;
++esac
+
+# NEW FILE: .gitignore
+--- /dev/null
++++ booom:.gitignore
+@@ -0,0 +1,3 @@
++data/
++__pycache__/
++collector/metrics.csv
+
+################################################################################
+# PART 2 - your local work that is NOT on the GitHub face branch yet
+#   (GitHub omar/face  ->  your local main)
+################################################################################
+
+diff --git a/web/Dockerfile b/web/Dockerfile
+deleted file mode 100644
+index b5832d8..0000000
+--- a/web/Dockerfile
++++ /dev/null
+@@ -1,4 +0,0 @@
+-FROM nginx:alpine
+-COPY index.html style.css app.js report.html report.js /usr/share/nginx/html/
+-# data/ is the shared petdata volume, mounted read-only by docker-compose.yml
+-CMD ["nginx", "-g", "daemon off;"]
+diff --git a/web/app.js b/web/app.js
+index 5154e6a..1b5ab28 100644
+--- a/web/app.js
++++ b/web/app.js
+@@ -1,5 +1,5 @@
+ "use strict";
+-/* SysPet face: polls the shared Docker volume files served under data/,
++/* SysPet face: polls the shared data files served under data/,
+    decides the mood from the LAST history line + guard + brain files.
+    Thresholds here must match DESIGN.md section B / collector/collect.sh.
+    Face authors (README): A = happy+tired, B = hungry+feverish+sleeping,
+@@ -103,8 +103,9 @@ async function tick() {
+   const autoMood = decideMood(m, guardAge, prediction);
+   if (manualMood && Date.now() > manualUntil) manualMood = null; // 30 s demo timeout
+   const mood = manualMood || autoMood;
++  const activeButton = manualMood || "auto"; // exactly one button highlighted
+   document.querySelectorAll("#mood-buttons button").forEach(btn => {
+-    btn.classList.toggle("active", (btn.dataset.mood === "auto" && !manualMood) || btn.dataset.mood === mood);
++    btn.classList.toggle("active", btn.dataset.mood === activeButton);
+   });
+   document.getElementById("override-status").textContent = manualMood
+     ? `Manual demo override: ${FACES[mood].label} — auto resumes in ${Math.max(0, Math.ceil((manualUntil - Date.now()) / 1000))} s`
+diff --git a/web/server.py b/web/server.py
+new file mode 100755
+index 0000000..aebbf20
+--- /dev/null
++++ b/web/server.py
+@@ -0,0 +1,61 @@
++#!/usr/bin/env python3
++"""SysPet web server: serves the pet page + shared data files.
++
++Run from anywhere; it serves the web/ folder next to this file, and
++/data/<file> reads from the shared data dir (env DATA_DIR or ../data).
++This is the ONLY Python file - all monitoring logic stays in bash.
++"""
++import http.server
++import os
++import socketserver
++
++WEB_DIR = os.path.dirname(os.path.abspath(__file__))
++DATA_DIR = os.environ.get("DATA_DIR", os.path.join(os.path.dirname(WEB_DIR), "data"))
++PORT = int(os.environ.get("PORT", "8080"))
++
++
++class Handler(http.server.SimpleHTTPRequestHandler):
++    def __init__(self, *args, **kwargs):
++        super().__init__(*args, directory=WEB_DIR, **kwargs)
++
++    def do_GET(self):
++        if self.path.startswith("/data/"):
++            name = os.path.basename(self.path.split("?")[0])
++            # only the shared files the page is allowed to read
++            if name not in ("history.csv", "alerts.log", "prediction.json",
++                            "security.json", "state.json"):
++                self.send_error(404)
++                return
++            path = os.path.join(DATA_DIR, name)
++            if not os.path.isfile(path):
++                self.send_error(404)
++                return
++            try:
++                with open(path, "rb") as fh:
++                    body = fh.read()
++            except OSError:
++                self.send_error(500)
++                return
++            self.send_response(200)
++            ctype = "application/json" if name.endswith(".json") else "text/plain"
++            self.send_header("Content-Type", ctype)
++            self.send_header("Cache-Control", "no-store")
++            self.send_header("Content-Length", str(len(body)))
++            self.end_headers()
++            self.wfile.write(body)
++            return
++        super().do_GET()
++
++    def log_message(self, fmt, *args):  # keep the terminal readable
++        pass
++
++
++class Server(socketserver.ThreadingTCPServer):
++    allow_reuse_address = True
++    daemon_threads = True
++
++
++if __name__ == "__main__":
++    with Server(("0.0.0.0", PORT), Handler) as httpd:
++        print(f"SysPet web on http://localhost:{PORT}  (data: {DATA_DIR})  Ctrl+C to stop")
++        httpd.serve_forever()
+diff --git a/widget/Bomboclat/Bomboclat.ini b/widget/Bomboclat/Bomboclat.ini
+index ed22d59..d27c1ce 100644
+--- a/widget/Bomboclat/Bomboclat.ini
++++ b/widget/Bomboclat/Bomboclat.ini
+@@ -1,264 +1,242 @@
+ [Metadata]
+ Name=Bomboclat
+ Author=SysPet Team
+-Information=Desktop widget for SysPet. Animated Bomboclat the teddy bear (sprite-sheet frames per mood) with live CPU/MEM/DISK from the native server at http://localhost:8080/data/state.json
+-Version=2.0
++Information=Desktop widget for SysPet. Animated Bomboclat the teddy bear (per-mood frame PNGs) with live CPU/MEM/DISK and typed mood from the native server at http://localhost:8080/data/state.json. Transparent background - no panel.
++Version=3.3
+ 
+ [Rainmeter]
+ Update=250
+ 
+ [Variables]
+-DataURL=http://localhost:8080/data/state.json
+-PredictionURL=http://localhost:8080/data/prediction.json
+-SecurityURL=http://localhost:8080/data/security.json
+ FontFace=Consolas
+-BearW=190
+-BearH=190
++MoodOverride=0
++SecAgeReset=1
++GuardAge=9999
+ 
+ ; ================= measures: live data =================
+-; Root fetches state.json once; children parse fields out of it.
++; IMPORTANT: field order in state.json is epoch,iso,hostname,cpu,load,mem,
++; disk,temp,...,zombies,...,idle - the regex MUST follow that order.
++; Parent captures 7 groups; children take them by StringIndex.
+ [MeasureState]
+ Measure=WebParser
+-URL=[DataURL]
+-RegExp=(?siU)"cpu_percent":(?P<cpu>[\d.]+).*?"mem_percent":(?P<mem>[\d.]+).*?"disk_percent":(?P<disk>[\d.]+).*?"load1":(?P<load>[\d.]+).*?"temp_c":(?P<temp>-?\d+).*?"zombies":(?P<zomb>\d+).*?"idle_seconds":(?P<idle>\d+)
++URL=http://localhost:8080/data/state.json
++UpdateRate=1
++; Plain capturing groups ONLY - Rainmeter 5 PCRE rejects (?P<name>...) syntax.
++RegExp=(?siU)"cpu_percent":([\d.]+).*?"load1":([\d.]+).*?"mem_percent":([\d.]+).*?"disk_percent":([\d.]+).*?"temp_c":(-?\d+).*?"zombies":(\d+).*?"idle_seconds":(\d+)
+ StringIndex=1
+ 
+ [MeasureCPU]
+ Measure=WebParser
+ URL=[MeasureState]
+ StringIndex=1
+-RegExp="cpu_percent":(?P<v>[\d.]+)
++
++[MeasureLoad]
++Measure=WebParser
++URL=[MeasureState]
++StringIndex=2
+ 
+ [MeasureMEM]
+ Measure=WebParser
+ URL=[MeasureState]
+-StringIndex=1
+-RegExp="mem_percent":(?P<v>[\d.]+)
++StringIndex=3
+ 
+ [MeasureDISK]
+ Measure=WebParser
+ URL=[MeasureState]
+-StringIndex=1
+-RegExp="disk_percent":(?P<v>[\d.]+)
++StringIndex=4
+ 
+-[MeasureLoad]
++[MeasureTemp]
+ Measure=WebParser
+ URL=[MeasureState]
+-StringIndex=1
+-RegExp="load1":(?P<v>[\d.]+)
++StringIndex=5
+ 
+-[MeasureTemp]
++[MeasureZombies]
+ Measure=WebParser
+ URL=[MeasureState]
+-StringIndex=1
+-RegExp="temp_c":(?P<v>-?\d+)
++StringIndex=6
+ 
+ [MeasureIdle]
+ Measure=WebParser
+ URL=[MeasureState]
+-StringIndex=1
+-RegExp="idle_seconds":(?P<v>\d+)
++StringIndex=7
+ 
+-[MeasureZombies]
++[MeasurePred]
+ Measure=WebParser
+-URL=[MeasureState]
++URL=http://localhost:8080/data/prediction.json
++UpdateRate=1
++RegExp="mood_hint":"([a-z]+)"
+ StringIndex=1
+-RegExp="zombies":(?P<v>\d+)
++; Calc can't compare strings: Worried (6) is imposed here by string match.
++IfMatchMode=1
++IfMatch=^worried$
++IfMatchedAction=[!SetVariable MoodOverride 6]
++IfNotMatchedAction=[!SetVariable MoodOverride 0]
+ 
+-[MeasurePred]
++; Guard freshness without timestamps: the guard rewrites security.json on
++; every event with a fresh iso. We compare the CURRENT time string
++; (MeasureNowIso, same format) with the guard iso string-wise via Calc on
++; their Time measures - both parsed with %F (valid Rainmeter 5 code).
++[MeasureSecIso]
+ Measure=WebParser
+-URL=[PredictionURL]
+-RegExp="mood_hint":"(?P<hint>[a-z]+)"
++URL=http://localhost:8080/data/security.json
++UpdateRate=1
++RegExp="iso":"([\d\- :]+)"
+ StringIndex=1
+ 
+ [MeasureSec]
+ Measure=WebParser
+-URL=[SecurityURL]
+-RegExp="epoch":(?P<ep>\d+)
++URL=http://localhost:8080/data/security.json
++UpdateRate=1
++RegExp="epoch":(\d+)
+ StringIndex=1
+ 
+-[MeasureNow]
+-Measure=Time
+-Format="%s"
++; Guard freshness: count skin-updates (250 ms) since the security epoch
++; VALUE last changed. A new guard event rewrites security.json, the epoch
++; jumps, the tracker resets - fresh (<60 s = 240 updates) means Scared.
++[MeasureSecAge]
++Measure=Calc
++Formula=((MeasureSecAge + 1) % 28800)
++UpdateDivider=4
++
++[MeasureSecWatcher]
++Measure=Calc
++Formula=MeasureSec
++OnChangeAction=[!SetVariable SecAgeReset 1]
++DynamicVariables=1
+ 
+-; ================= same mood rules as web/app.js decideMood =================
++; Age in whole seconds (updates are 250 ms x divider 4 = 1 s).
++[MeasureGuardAge]
++Measure=Calc
++Formula=(MeasureSec = 0) ? 9999 : (#SecAgeReset# = 1 ? 0 : MeasureSecAge)
++DynamicVariables=1
++OnUpdateAction=[!SetVariable SecAgeReset 0]
++
++; ================= mood: same rules as web/app.js decideMood =================
+ ; 1 happy 2 tired 3 hungry 4 feverish 5 haunted 6 worried 7 sleeping 8 scared
+ ; priority: scared > feverish > hungry > haunted > tired > worried > sleeping > happy
++; Variables in formulas need #Name# (bare names = measures only).
+ [MeasureMood]
+ Measure=Calc
+-Formula=(MeasureSec <> 0 && [MeasureNow] - MeasureSec < 60) ? 8 : ((MeasureTemp >= 75 || (MeasureTemp < 0 && MeasureCPU >= 90)) ? 4 : (MeasureDISK >= 85 ? 3 : (MeasureZombies >= 5 ? 5 : (MeasureCPU >= 70 ? 2 : ([MeasurePred] = "worried" ? 6 : (MeasureIdle >= 120 ? 7 : 1))))))
++Formula=(MeasureGuardAge >= 0 && MeasureGuardAge < 60) ? 8 : ((MeasureTemp >= 75 || (MeasureTemp < 0 && MeasureCPU >= 90)) ? 4 : (MeasureDISK >= 85 ? 3 : (MeasureZombies >= 5 ? 5 : (MeasureCPU >= 70 ? 2 : (#MoodOverride# = 6 ? 6 : (MeasureIdle >= 120 ? 7 : 1))))))
+ DynamicVariables=1
++IfConditionMode=1
++IfCondition=MeasureMood = 1
++IfTrueAction=[!SetOption MeterMood Text "Happy"][!ShowMeter MeterBearHappy][!HideMeter MeterBearTired][!HideMeter MeterBearHungry][!HideMeter MeterBearFeverish][!HideMeter MeterBearHaunted][!HideMeter MeterBearWorried][!HideMeter MeterBearSleeping][!HideMeter MeterBearScared]
++IfCondition2=MeasureMood = 2
++IfTrueAction2=[!SetOption MeterMood Text "Tired"][!ShowMeter MeterBearTired][!HideMeter MeterBearHappy][!HideMeter MeterBearHungry][!HideMeter MeterBearFeverish][!HideMeter MeterBearHaunted][!HideMeter MeterBearWorried][!HideMeter MeterBearSleeping][!HideMeter MeterBearScared]
++IfCondition3=MeasureMood = 3
++IfTrueAction3=[!SetOption MeterMood Text "Hungry"][!ShowMeter MeterBearHungry][!HideMeter MeterBearHappy][!HideMeter MeterBearTired][!HideMeter MeterBearFeverish][!HideMeter MeterBearHaunted][!HideMeter MeterBearWorried][!HideMeter MeterBearSleeping][!HideMeter MeterBearScared]
++IfCondition4=MeasureMood = 4
++IfTrueAction4=[!SetOption MeterMood Text "Feverish"][!ShowMeter MeterBearFeverish][!HideMeter MeterBearHappy][!HideMeter MeterBearTired][!HideMeter MeterBearHungry][!HideMeter MeterBearHaunted][!HideMeter MeterBearWorried][!HideMeter MeterBearSleeping][!HideMeter MeterBearScared]
++IfCondition5=MeasureMood = 5
++IfTrueAction5=[!SetOption MeterMood Text "Haunted"][!ShowMeter MeterBearHaunted][!HideMeter MeterBearHappy][!HideMeter MeterBearTired][!HideMeter MeterBearHungry][!HideMeter MeterBearFeverish][!HideMeter MeterBearWorried][!HideMeter MeterBearSleeping][!HideMeter MeterBearScared]
++IfCondition6=MeasureMood = 6
++IfTrueAction6=[!SetOption MeterMood Text "Worried"][!ShowMeter MeterBearWorried][!HideMeter MeterBearHappy][!HideMeter MeterBearTired][!HideMeter MeterBearHungry][!HideMeter MeterBearFeverish][!HideMeter MeterBearHaunted][!HideMeter MeterBearSleeping][!HideMeter MeterBearScared]
++IfCondition7=MeasureMood = 7
++IfTrueAction7=[!SetOption MeterMood Text "Sleeping"][!ShowMeter MeterBearSleeping][!HideMeter MeterBearHappy][!HideMeter MeterBearTired][!HideMeter MeterBearHungry][!HideMeter MeterBearFeverish][!HideMeter MeterBearHaunted][!HideMeter MeterBearWorried][!HideMeter MeterBearScared]
++IfCondition8=MeasureMood = 8
++IfTrueAction8=[!SetOption MeterMood Text "Scared"][!ShowMeter MeterBearScared][!HideMeter MeterBearHappy][!HideMeter MeterBearTired][!HideMeter MeterBearHungry][!HideMeter MeterBearFeverish][!HideMeter MeterBearHaunted][!HideMeter MeterBearWorried][!HideMeter MeterBearSleeping]
+ 
+-; Animation clock: 0..3, advances every 250 ms tick (Rainmeter Update=250).
+-; Sleeping animates slower via its own divider measure below.
++; Animation clocks (0..3).
+ [MeasureFrame]
+ Measure=Calc
+ Formula=((MeasureFrame + 1) % 4)
+-UpdateDivider=1
++OnChangeAction=[!SetOption MeterBearHappy ImageName "#ROOTCONFIGPATH#frames\happy[MeasureFrame].png"][!SetOption MeterBearTired ImageName "#ROOTCONFIGPATH#frames\tired[MeasureFrame].png"][!SetOption MeterBearHungry ImageName "#ROOTCONFIGPATH#frames\hungry[MeasureFrame].png"][!SetOption MeterBearFeverish ImageName "#ROOTCONFIGPATH#frames\feverish[MeasureFrame].png"][!SetOption MeterBearHaunted ImageName "#ROOTCONFIGPATH#frames\haunted[MeasureFrame].png"][!SetOption MeterBearWorried ImageName "#ROOTCONFIGPATH#frames\worried[MeasureFrame].png"][!SetOption MeterBearScared ImageName "#ROOTCONFIGPATH#frames\scared[MeasureFrame].png"]
+ 
+ [MeasureFrameSlow]
+ Measure=Calc
+ Formula=((MeasureFrameSlow + 1) % 4)
+ UpdateDivider=3
++OnChangeAction=[!SetOption MeterBearSleeping ImageName "#ROOTCONFIGPATH#frames\sleeping[MeasureFrameSlow].png"]
+ 
+-; ================= panel =================
+-[MeterBG]
+-Meter=Image
+-X=0
+-Y=0
+-W=250
+-H=355
+-SolidColor=13,46,38,225
+-Group=Panel
+-
+-; Sprite sheets: 600x600, four 300x300 frames in a 2x2 grid.
+-; W/H show one frame; ImageCrop offsets pick the current frame
+-; (0,0 top-left | 300,0 top-right | 0,300 bottom-left | 300,300 bottom-right),
+-; PreserveAspectRatio keeps the bear proportional. Each meter only renders
+-; when its mood matches, so exactly one bear is ever visible.
++; ================= bears (transparent: NO background meter) =================
+ [MeterBearHappy]
+ Meter=Image
+ X=30
+ Y=10
+-W=[Variables]
+-BearW
+-H=[Variables]
+-BearH
++W=190
++H=190
+ PreserveAspectRatio=1
+-ImageName=#ROOTCONFIGPATH#frames\happy.png
+-ImageCrop=([MeasureFrame] = 0 ? 0 : ([MeasureFrame] = 1 ? 300 : ([MeasureFrame] = 2 ? 0 : 300))),([MeasureFrame] < 2 ? 0 : 300),300,300
++ImageName=#ROOTCONFIGPATH#frames\happy0.png
+ DynamicVariables=1
+-Group=Panel
+-MeasureName=MeasureMood
+-IfCondition=(MeasureMood <> 1)
+-IfTrueAction=[!HideMeter #CURRENTSECTION#]
+-IfFalseAction=[!ShowMeter #CURRENTSECTION#]
++Hidden=1
+ 
+ [MeterBearTired]
+ Meter=Image
+ X=30
+ Y=10
+-W=[Variables]
+-BearW
+-H=[Variables]
+-BearH
++W=190
++H=190
+ PreserveAspectRatio=1
+-ImageName=#ROOTCONFIGPATH#frames\tired.png
+-ImageCrop=([MeasureFrame] = 1 || [MeasureFrame] = 3 ? 300 : 0),([MeasureFrame] < 2 ? 0 : 300),300,300
++ImageName=#ROOTCONFIGPATH#frames\tired0.png
+ DynamicVariables=1
+-Group=Panel
+-MeasureName=MeasureMood
+-IfCondition=(MeasureMood <> 2)
+-IfTrueAction=[!HideMeter #CURRENTSECTION#]
+-IfFalseAction=[!ShowMeter #CURRENTSECTION#]
++Hidden=1
+ 
+ [MeterBearHungry]
+ Meter=Image
+ X=30
+ Y=10
+-W=[Variables]
+-BearW
+-H=[Variables]
+-BearH
++W=190
++H=190
+ PreserveAspectRatio=1
+-ImageName=#ROOTCONFIGPATH#frames\hungry.png
+-ImageCrop=([MeasureFrame] = 1 || [MeasureFrame] = 3 ? 300 : 0),([MeasureFrame] < 2 ? 0 : 300),300,300
++ImageName=#ROOTCONFIGPATH#frames\hungry0.png
+ DynamicVariables=1
+-Group=Panel
+-MeasureName=MeasureMood
+-IfCondition=(MeasureMood <> 3)
+-IfTrueAction=[!HideMeter #CURRENTSECTION#]
+-IfFalseAction=[!ShowMeter #CURRENTSECTION#]
++Hidden=1
+ 
+ [MeterBearFeverish]
+ Meter=Image
+ X=30
+ Y=10
+-W=[Variables]
+-BearW
+-H=[Variables]
+-BearH
++W=190
++H=190
+ PreserveAspectRatio=1
+-ImageName=#ROOTCONFIGPATH#frames\feverish.png
+-ImageCrop=([MeasureFrame] = 1 || [MeasureFrame] = 3 ? 300 : 0),([MeasureFrame] < 2 ? 0 : 300),300,300
++ImageName=#ROOTCONFIGPATH#frames\feverish0.png
+ DynamicVariables=1
+-Group=Panel
+-MeasureName=MeasureMood
+-IfCondition=(MeasureMood <> 4)
+-IfTrueAction=[!HideMeter #CURRENTSECTION#]
+-IfFalseAction=[!ShowMeter #CURRENTSECTION#]
++Hidden=1
+ 
+ [MeterBearHaunted]
+ Meter=Image
+ X=30
+ Y=10
+-W=[Variables]
+-BearW
+-H=[Variables]
+-BearH
++W=190
++H=190
+ PreserveAspectRatio=1
+-ImageName=#ROOTCONFIGPATH#frames\haunted.png
+-ImageCrop=([MeasureFrame] = 1 || [MeasureFrame] = 3 ? 300 : 0),([MeasureFrame] < 2 ? 0 : 300),300,300
++ImageName=#ROOTCONFIGPATH#frames\haunted0.png
+ DynamicVariables=1
+-Group=Panel
+-MeasureName=MeasureMood
+-IfCondition=(MeasureMood <> 5)
+-IfTrueAction=[!HideMeter #CURRENTSECTION#]
+-IfFalseAction=[!ShowMeter #CURRENTSECTION#]
++Hidden=1
+ 
+ [MeterBearWorried]
+ Meter=Image
+ X=30
+ Y=10
+-W=[Variables]
+-BearW
+-H=[Variables]
+-BearH
++W=190
++H=190
+ PreserveAspectRatio=1
+-ImageName=#ROOTCONFIGPATH#frames\worried.png
+-ImageCrop=([MeasureFrame] = 1 || [MeasureFrame] = 3 ? 300 : 0),([MeasureFrame] < 2 ? 0 : 300),300,300
++ImageName=#ROOTCONFIGPATH#frames\worried0.png
+ DynamicVariables=1
+-Group=Panel
+-MeasureName=MeasureMood
+-IfCondition=(MeasureMood <> 6)
+-IfTrueAction=[!HideMeter #CURRENTSECTION#]
+-IfFalseAction=[!ShowMeter #CURRENTSECTION#]
++Hidden=1
+ 
+ [MeterBearSleeping]
+ Meter=Image
+ X=30
+ Y=10
+-W=[Variables]
+-BearW
+-H=[Variables]
+-BearH
++W=190
++H=190
+ PreserveAspectRatio=1
+-ImageName=#ROOTCONFIGPATH#frames\sleeping.png
+-ImageCrop=([MeasureFrameSlow] = 1 || [MeasureFrameSlow] = 3 ? 300 : 0),([MeasureFrameSlow] < 2 ? 0 : 300),300,300
++ImageName=#ROOTCONFIGPATH#frames\sleeping0.png
+ DynamicVariables=1
+-Group=Panel
+-MeasureName=MeasureMood
+-IfCondition=(MeasureMood <> 7)
+-IfTrueAction=[!HideMeter #CURRENTSECTION#]
+-IfFalseAction=[!ShowMeter #CURRENTSECTION#]
++Hidden=1
+ 
+ [MeterBearScared]
+ Meter=Image
+ X=30
+ Y=10
+-W=[Variables]
+-BearW
+-H=[Variables]
+-BearH
++W=190
++H=190
+ PreserveAspectRatio=1
+-ImageName=#ROOTCONFIGPATH#frames\scared.png
+-ImageCrop=([MeasureFrame] = 1 || [MeasureFrame] = 3 ? 300 : 0),([MeasureFrame] < 2 ? 0 : 300),300,300
++ImageName=#ROOTCONFIGPATH#frames\scared0.png
+ DynamicVariables=1
+-Group=Panel
+-MeasureName=MeasureMood
+-IfCondition=(MeasureMood <> 8)
+-IfTrueAction=[!HideMeter #CURRENTSECTION#]
+-IfFalseAction=[!ShowMeter #CURRENTSECTION#]
++Hidden=1
+ 
+ ; ================= text =================
+ [MeterTitle]
+@@ -271,26 +249,79 @@ FontColor=255,255,255,255
+ StringStyle=Bold
+ AntiAlias=1
+ Text=Bomboclat
+-Group=Panel
+ 
+-[MeterStats]
++[MeterMood]
++Meter=String
++X=12
++Y=232
++W=226
++H=18
++FontFace=#FontFace#
++FontSize=13
++FontColor=110,231,183,255
++StringStyle=Bold
++AntiAlias=1
++Text=...
++
++[MeterCPU]
++Meter=String
++X=12
++Y=256
++W=226
++H=16
++FontFace=#FontFace#
++FontSize=12
++FontColor=207,227,222,255
++AntiAlias=1
++MeasureName=MeasureCPU
++Text=CPU %1%
++
++[MeterMEM]
+ Meter=String
+ X=12
+-Y=238
++Y=274
++W=226
++H=16
+ FontFace=#FontFace#
+ FontSize=12
+ FontColor=207,227,222,255
+ AntiAlias=1
+-Text=CPU [#MeasureCPU]%   MEM [#MeasureMEM]%#10;DISK [#MeasureDISK]%   LOAD [#MeasureLoad]#10;TEMP [#MeasureTemp]C   IDLE [#MeasureIdle]s   ZOMB [#MeasureZombies]
+-Group=Panel
++MeasureName=MeasureMEM
++Text=MEM %1%
+ 
+-[MeterHint]
++[MeterDISK]
+ Meter=String
+ X=12
+-Y=312
++Y=292
++W=226
++H=16
+ FontFace=#FontFace#
+-FontSize=10
+-FontColor=140,190,175,255
++FontSize=12
++FontColor=207,227,222,255
++AntiAlias=1
++MeasureName=MeasureDISK
++Text=DISK %1%
++
++[MeterLOAD]
++Meter=String
++X=12
++Y=310
++W=226
++H=16
++FontFace=#FontFace#
++FontSize=12
++FontColor=207,227,222,255
++AntiAlias=1
++MeasureName=MeasureLoad
++Text=LOAD %1
++
++[MeterTEMP]
++Meter=String
++X=12
++Y=328
++FontFace=#FontFace#
++FontSize=12
++FontColor=207,227,222,255
+ AntiAlias=1
+-Text=Drag to move. Double-click panel: click-through.#10;Full pet: http://localhost:8080
+-Group=Panel
++MeasureName=MeasureTemp
++Text=TEMP %1 C
+diff --git a/widget/INSTALL-WINDOWS.bat b/widget/INSTALL-WINDOWS.bat
+new file mode 100644
+index 0000000..76bed55
+--- /dev/null
++++ b/widget/INSTALL-WINDOWS.bat
+@@ -0,0 +1,26 @@
++@echo off
++setlocal
++cd /d "%~dp0"
++rem Rainmeter reads skins from the SkinPath in Rainmeter.ini. On this machine
++rem that is OneDrive, NOT %APPDATA%. Installer copies to BOTH locations.
++set SKIN_DIR=%APPDATA%\Rainmeter\Skins\Bomboclat
++set SKIN_DIR2=%USERPROFILE%\OneDrive\Documents\Rainmeter\Skins\Bomboclat
++if not exist "%SKIN_DIR%" mkdir "%SKIN_DIR%"
++if not exist "%SKIN_DIR2%" mkdir "%SKIN_DIR2%"
++copy /Y "Bomboclat\Bomboclat.ini" "%SKIN_DIR%\Bomboclat.ini" >nul
++copy /Y "Bomboclat\Bomboclat.ini" "%SKIN_DIR2%\Bomboclat.ini" >nul
++if errorlevel 1 (
++  echo FAILED to copy. Is Rainmeter at "%ProgramFiles%\Rainmeter\Rainmeter.exe"?
++  pause
++  exit /b 1
++)
++echo Installed to %SKIN_DIR%
++echo Loading skin in Rainmeter...
++"%ProgramFiles%\Rainmeter\Rainmeter.exe" "!RefreshApp"
++timeout /t 2 >nul
++"%ProgramFiles%\Rainmeter\Rainmeter.exe" "!ActivateConfig" Bomboclat Bomboclat.ini
++echo.
++echo Done. Drag the widget anywhere on your desktop.
++echo Double-click it to toggle click-through (clicks pass through to the desktop).
++echo It only shows live data while the native stack runs: in Ubuntu  ./run.sh
++pause
+diff --git a/widget/make_frames.py b/widget/make_frames.py
+index e3ffa58..61a13f9 100755
+--- a/widget/make_frames.py
++++ b/widget/make_frames.py
+@@ -161,7 +161,15 @@ def main():
+     os.makedirs(OUT, exist_ok=True)
+     for mood in ("happy", "tired", "hungry", "feverish",
+                  "scared", "worried", "sleeping", "haunted"):
+-        make_sheet(mood).save(os.path.join(OUT, f"{mood}.png"))
++        sheet = make_sheet(mood)
++        sheet.save(os.path.join(OUT, f"{mood}.png"))
++        # Individual frames: Rainmeter Image meters cannot crop a sprite
++        # sheet (no ImageCrop), so emit happy0.png..happy3.png etc. and the
++        # skin switches ImageName via IfActions/OnChangeAction on the clock.
++        for f in range(4):
++            ox, oy = (f % 2) * W, (f // 2) * H
++            sheet.crop((ox, oy, ox + W, oy + H)).save(
++                os.path.join(OUT, f"{mood}{f}.png"))
+         print("wrote", mood)
+ 
+ 
+
+# widget/Bomboclat/frames/*.png: binary images changed/added (per-frame PNGs), not shown

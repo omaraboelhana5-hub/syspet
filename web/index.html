@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bomboclat — SysPet</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="card">
+  <h1 id="pet-name">Bomboclat</h1>
+  <p class="sub">the teddy bear</p>
+  <p class="sub">SysPet · your computer has feelings · <span id="hostname">…</span></p>
+  <p id="time-line" class="time-line"></p>
+
+  <pre id="face" class="face mood-happy"> (o)   (o)
+(=^_^=)
+  \_o_/</pre>
+  <p><span id="mood-badge" class="badge mood-happy">Happy</span></p>
+  <p id="mood-sentence" class="sentence">I feel great!</p>
+  <p id="sneeze" class="sneeze"></p>
+
+  <section class="demo">
+    <div id="mood-buttons" class="mood-buttons">
+      <button type="button" data-mood="auto" class="active">Auto</button>
+      <button type="button" data-mood="happy">Happy</button>
+      <button type="button" data-mood="tired">Tired</button>
+      <button type="button" data-mood="hungry">Hungry</button>
+      <button type="button" data-mood="feverish">Feverish</button>
+      <button type="button" data-mood="scared">Scared</button>
+      <button type="button" data-mood="worried">Worried</button>
+      <button type="button" data-mood="sleeping">Sleeping</button>
+      <button type="button" data-mood="haunted">Haunted</button>
+    </div>
+    <p id="override-status" class="override-status">Auto — mood from real metrics</p>
+    <p><button type="button" id="sound-toggle" class="sound-toggle">🔊 Sound: on</button></p>
+    <p class="demo-note">Demo buttons only force the face for photos/demo. Auto returns to real metrics (and resumes itself after 30 s).</p>
+  </section>
+
+  <section class="metrics">
+    <div class="metric">CPU <b id="m-cpu">–</b><div class="bar"><i id="b-cpu"></i></div></div>
+    <div class="metric">MEM <b id="m-mem">–</b><div class="bar"><i id="b-mem"></i></div></div>
+    <div class="metric">DISK <b id="m-disk">–</b><div class="bar"><i id="b-disk"></i></div></div>
+    <div class="metric">LOAD <b id="m-load">–</b></div>
+    <div class="metric">TEMP <b id="m-temp">–</b></div>
+    <div class="metric">NET ↓ <b id="m-down">–</b> ↑ <b id="m-up">–</b></div>
+    <div class="metric">ZOMBIES <b id="m-zombies">–</b></div>
+    <div class="metric">IDLE <b id="m-idle">–</b></div>
+  </section>
+
+  <canvas id="spark" width="640" height="120" aria-label="CPU and memory history chart"></canvas>
+  <p class="legend">— CPU &nbsp; — MEM (last 60 samples)</p>
+
+  <section class="prediction">
+    <h2>Brain prediction (next 30 min)</h2>
+    <p id="prediction">waiting for the brain…</p>
+  </section>
+
+  <section>
+    <h2>Last 5 alerts</h2>
+    <ul id="alerts"><li>none yet</li></ul>
+    <p id="security" class="security">Guard dog: no event yet.</p>
+  </section>
+
+  <p class="links"><a href="report.html">Hourly report →</a> · <a href="data/history.csv">raw history.csv</a></p>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

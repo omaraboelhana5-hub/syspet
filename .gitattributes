@@ -1,0 +1,4 @@
+# Shell scripts must use LF line endings, even when checked out on Windows.
+# CRLF makes the shebang "#!/usr/bin/env bash\r" and Linux fails to execute it.
+*.sh text eol=lf
+*.txt text eol=lf
